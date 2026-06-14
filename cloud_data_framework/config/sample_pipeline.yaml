@@ -1,0 +1,74 @@
+name: user-event-pipeline
+version: "1.0"
+description: >
+  Ingests raw user events from an HTTP endpoint, validates and filters them,
+  then writes cleaned records to S3 as newline-delimited JSON.
+
+source:
+  name: event-api
+  type: http
+  params:
+    url: https://jsonplaceholder.typicode.com/todos
+    method: GET
+    results_path: ""   # root of the response is already a list
+
+sink:
+  name: s3-output
+  type: memory         # swap to "s3" in production
+  params: {}
+
+processors:
+  - name: validate-fields
+    type: validate
+    params:
+      schema:
+        id:        { type: int,  required: true }
+        title:     { type: str,  required: true }
+        completed: { type: bool, required: true }
+      on_error: mark
+
+  - name: drop-completed
+    type: filter
+    params:
+      field: completed
+      operator: eq
+      value: false
+
+  - name: rename-fields
+    type: transform
+    params:
+      mappings:
+        - source: id
+          target: event_id
+          cast: str
+        - source: title
+          target: description
+        - source: userId
+          target: user_id
+          cast: str
+      drop_unmapped: true
+
+steps:
+  - id: step-validate
+    processor: validate-fields
+    depends_on: []
+
+  - id: step-filter
+    processor: drop-completed
+    depends_on: [step-validate]
+
+  - id: step-rename
+    processor: rename-fields
+    depends_on: [step-filter]
+
+batch_size: 20
+max_concurrency: 2
+
+retry:
+  max_attempts: 3
+  delay_seconds: 1.0
+  backoff_factor: 2.0
+
+tags:
+  team: data-engineering
+  env: production
